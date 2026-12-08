@@ -112,10 +112,13 @@ class Launcher(Gtk.Application):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.btn_old = Gtk.Button(label="应用：经典 MIDI 曲")
         self.btn_new = Gtk.Button(label="应用：30周年纪念版新曲")
+        self.btn_rep = Gtk.Button(label="应用：真·原版音乐（Replacement/）")
         self.btn_old.connect("clicked", lambda *_: self._apply_music("classic"))
         self.btn_new.connect("clicked", lambda *_: self._apply_music("original"))
+        self.btn_rep.connect("clicked", lambda *_: self._apply_music("replacement"))
         row.append(self.btn_old)
         row.append(self.btn_new)
+        row.append(self.btn_rep)
         box_music.append(row)
 
         row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -142,7 +145,8 @@ class Launcher(Gtk.Application):
 
         note = Gtk.Label(label=(
             "注：经典乐曲是同原版音轨的重编版，并非 100% 原版，会与原版产生区别。"
-            "且碍于游戏本身，乐曲为随机播放，所以你可能会在赛道上随机到主界面音乐。"))
+            "且碍于游戏本身，乐曲为随机播放，所以你可能会在赛道上随机到主界面音乐。"
+            "「真·原版音乐」需要你自己把音频放进游戏目录的 Replacement/ 文件夹。"))
         note.add_css_class("dim")
         note.set_xalign(0)
         note.set_wrap(True)
@@ -216,11 +220,16 @@ class Launcher(Gtk.Application):
         self._sync_cars()
         self._rescan_runners(silent=True)
 
-    MUSIC_LABELS = {"classic": "应用：经典 MIDI 曲", "original": "应用：30周年纪念版新曲"}
+    MUSIC_LABELS = {
+        "classic": "应用：经典 MIDI 曲",
+        "original": "应用：30周年纪念版新曲",
+        "replacement": "应用：真·原版音乐（Replacement/）",
+    }
 
     def _style_music(self, mode: str):
         """当前生效的模式：按钮高亮 + ✔ 前缀（色块会跟着变）"""
-        for m, btn in (("classic", self.btn_old), ("original", self.btn_new)):
+        for m, btn in (("classic", self.btn_old), ("original", self.btn_new),
+                       ("replacement", self.btn_rep)):
             base = self.MUSIC_LABELS[m]
             if m == mode:
                 btn.set_label("✔ " + base)
@@ -236,12 +245,23 @@ class Launcher(Gtk.Application):
             return
         st = core.get_music_status(Path(self.cfg.game_dir))
         n_old, n_new = st["classic"], st["original"]
-        cur_mode = "classic" if n_old > n_new else "original"
-        cur = "经典 MIDI 曲" if cur_mode == "classic" else "30周年纪念版新曲"
+        cur_mode = self.cfg.music_mode if self.cfg.music_mode in self.MUSIC_LABELS else (
+            "classic" if n_old > n_new else "original")
+        cur = {"classic": "经典 MIDI 曲", "original": "30周年纪念版新曲",
+               "replacement": "真·原版音乐"}[cur_mode]
         missing = core.classic_sources_missing()
-        extra = f" · 经典曲源缺 {len(missing)} 个（点『生成经典曲』）" if missing else ""
-        self.lbl_music.set_text(
-            f"当前: {cur}   （经典曲 {n_old} 个 / 30周年新曲 {n_new} 个）{extra}")
+        extra = ""
+        if missing:
+            extra += f" · 经典曲源缺 {len(missing)} 个（点『生成经典曲』）"
+        reps = core.replacement_audio_files(Path(self.cfg.game_dir))
+        extra += f" · Replacement: {len(reps)} 个文件"
+        if cur_mode == "replacement":
+            detail = f"替换曲 {n_old} 个 / 原版 {n_new} 个"
+        elif cur_mode == "classic":
+            detail = f"经典曲 {n_old} 个 / 原版 {n_new} 个"
+        else:
+            detail = f"原版 {n_new} 个"
+        self.lbl_music.set_text(f"当前: {cur}   （{detail}）{extra}")
         self._style_music(cur_mode)
 
     def _rescan_runners(self, silent=False):
@@ -385,6 +405,9 @@ class Launcher(Gtk.Application):
             self.log(">> 切换完成（重开游戏生效）")
         else:
             self.log("!! 切换失败，见上面日志")
+            if mode == "replacement":
+                self.log(f">> 把音频放进 {Path(self.cfg.game_dir) / core.REPLACEMENT_DIR}/ 再点一次"
+                         "（首次点击会自动创建目录和 README.txt）")
             if mode == "classic":
                 self.btn_gen.add_css_class("suggested-action")
                 self.log(">> 提示：先点上面高亮的「生成经典曲」，~30 秒后再切")

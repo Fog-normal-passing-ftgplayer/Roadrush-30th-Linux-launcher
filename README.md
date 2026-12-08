@@ -21,7 +21,10 @@
 
 ### 启动器（GTK4）
 - **首次运行向导**：扫描系统里的 Wine / Proton（`compatibilitytools.d`、`steamapps/common/Proton*`、`/opt/*`）→ 选一个"注册"为运行环境；游戏目录自动检测
-- **音乐版本一键切换**：`应用：经典 MIDI 曲` ↔ `应用：30周年纪念版新曲`
+- **音乐版本一键切换（三种）**：
+  - `应用：经典 MIDI 曲` —— 从游戏自带 MIDS 渲染的重编版
+  - `应用：30周年纪念版新曲` —— 30 周年版自带曲目（原版 RRA）
+  - `应用：真·原版音乐（Replacement/）` —— 用**你自己准备的原版录音**替换（见下）
   - 生效中的那个按钮会**高亮并加 ✔ 前缀**，状态行实时显示槽位统计（如"经典曲 13 个 / 30周年新曲 1 个"）
   - 经典曲源文件缺失时给出明确提示，并高亮「生成经典曲」按钮
   - 界面上有明确声明：**经典乐曲是同原版音轨的重编版，并非 100% 原版**；且游戏本身是**随机播放**，
@@ -73,7 +76,20 @@ GAME_DIR=/path/to/game SRC=~/Music/roadrush-classic tools/music-mode.sh classic
 ```
 配置文件：`~/.config/roadrush-launcher/config.json`
 
-### 更省事：直接用手头现成的原版音频
+### 真·原版音乐：把音频丢进 `Replacement/` 就行
+```bash
+# 1) 把 mp3/flac/ogg/wav 放进 <游戏目录>/Replacement/
+#    （第一次点「应用：真·原版音乐」会自动创建该目录并附 README.txt）
+# 2) 启动器里点「应用：真·原版音乐（Replacement/）」，或命令行：
+GAME_DIR=/path/to/game tools/music-mode.sh replacement
+```
+命名规则（任选）：
+- 文件名就是槽位名：`SG_KICKS.mp3`、`T_AUTO.flac`
+- `Replacement/map.txt` 手动映射：`我的BGM.mp3 = SG_KICKS`
+- 关卡关键词自动映射：`城市街道→MM_DINO`、`城镇街道→P_PANSY`、`内华达→SG_RUSTY`、`山丘→P_BRIDGE`、`沿海→P_JESSIE`
+- 其它文件按顺序填到剩余槽位；`HB_TRIP`（前端锁定曲）默认不动
+
+### 更省事：单个音频换单个槽位
 ```bash
 # 把任意音频换成某个槽位（自动备份原版，可 music-mode.sh original 还原）
 GAME_DIR=/path/to/game tools/audio-to-rra.sh 我的原版音轨.mp3 P_JESSIE

@@ -52,6 +52,19 @@ ffmpeg -y -i /tmp/r.wav -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 44100 -c:a flac GR
 - `synth.polyphony=1024`：默认 256 在密集段落会 voice stealing，听起来像"卡一下"
 - `dxva2=d` 与本流程无关，但启动游戏时要加（见 TROUBLESHOOTING）
 
+## 真·原版音乐模式（`Replacement/`）
+
+把用户自备的原版录音（mp3/flac/ogg/wav…）放进 `<游戏目录>/Replacement/`，然后：
+```bash
+GAME_DIR=/path/to/game tools/music-mode.sh replacement
+# 或只预览映射：python3 tools/replacement_install.py --game /path/to/game --list
+```
+映射优先级：`map.txt` 手动 → 文件名等于槽位名 → 关卡关键词（城市街道/城镇街道/内华达/山丘/沿海）
+→ 剩余文件顺序填充。`HB_TRIP` 默认保留原版（前端锁定曲）。
+
+转换统一走 `ffmpeg -ac 2 -ar 22050 -c:a pcm_u8`（`BITS=16` 可试 16-bit），
+原文件自动备份到 `AUDIO/MUSIC._orig/`，`music-mode.sh original` 可整体还原。
+
 ## 实装进游戏（替换 RRA）
 ```bash
 # 备份 + 只把赛道槽位换成经典曲（HB_TRIP 永远保留原版：前端锁定的就是它）

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 原版音乐 / 经典 MIDI 曲 两套配置切换（不依赖 GUI）
 #   GAME_DIR=/path/to/game ./music-mode.sh status|original|classic
 #   BITS=16 ./music-mode.sh classic
@@ -37,6 +38,10 @@ case "${2:-${1:-status}}" in
       conv "$BITS" "$f" "$MUSIC/$slot.RRA" && echo "   $slot.RRA ← ${MAP[$slot]} (${BITS}bit)"
     done
     echo ">> 经典曲模式完成（菜单槽位: $MENU_SLOTS）";;
+  replacement)
+    cp -a "$BACKUP"/*.RRA "$MUSIC"/            # 先回到原版做基线
+    python3 "$HERE/replacement_install.py" --game "$GAME_DIR"
+    ;;
   status)
     python3 - "$MUSIC" "$BACKUP" <<'PY'
 import struct, glob, os, sys

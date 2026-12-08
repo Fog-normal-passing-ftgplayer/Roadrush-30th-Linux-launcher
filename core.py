@@ -20,6 +20,7 @@ CONFIG_PATH = CONFIG_DIR / "config.json"
 GAME_EXE = "RoadRash95.exe"
 DEFAULT_PROTON_PREFIX = Path.home() / ".local/share/road-rash-30th"
 MENU_LOCK_SLOT = "HB_TRIP"          # 前端锁定的原版曲（Jukebox 里锁定 HB_Trip）
+REPLACEMENT_DIR = "Replacement"   # 用户自备音频目录（"真·原版音乐"模式）
 CARS_DIR = "DATA/CARS"             # 车辆资源目录（改名即可禁用，游戏不刷新路上车流）
 CARS_DISABLED = "DATA/CARS.disabled"
 CLASSIC_TRACKS = ("GRUNGE1", "GRUNGE2", "GRUNGE3", "GRUNGE4", "GRUNGE5")
@@ -181,6 +182,34 @@ def classic_src_dir() -> Path:
     return Path(env) if env else (Path.home() / "Music/roadrush-classic")
 
 
+def replacement_audio_files(game_dir: Path) -> list[Path]:
+    """<游戏目录>/Replacement 下的音频文件（不递归）"""
+    d = game_dir / REPLACEMENT_DIR
+    if not d.is_dir():
+        return []
+    exts = {".mp3", ".flac", ".ogg", ".wav", ".m4a", ".aac", ".wma", ".opus"}
+    return sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in exts)
+
+
+def replacement_preview(game_dir: Path) -> list[tuple[str, str]]:
+    """返回 [(槽位, 文件名)]，由 replacement_install.py --list 解析而来"""
+    script = _tool_script("replacement_install.py")
+    if not script:
+        return []
+    try:
+        p = subprocess.run([sys.executable, str(script), "--game", str(game_dir), "--list"],
+                           capture_output=True, text=True, timeout=60)
+        out = []
+        for line in (p.stdout or "").splitlines():
+            line = line.strip()
+            if "←" in line:
+                left, right = line.split("←", 1)
+                out.append((left.strip().replace(".RRA", ""), right.strip()))
+        return out
+    except Exception:                             # noqa: BLE001
+        return []
+
+
 def classic_sources_missing(src_dir: Path | None = None) -> list[str]:
     d = src_dir or classic_src_dir()
     return [t for t in CLASSIC_TRACKS if not (d / f"{t}.flac").is_file()]
@@ -189,10 +218,11 @@ def classic_sources_missing(src_dir: Path | None = None) -> list[str]:
 def music_mode_script(game_dir: Path) -> Path:
     """游戏目录里优先；也支持系统安装位置 / 源码树里的 tools/"""
     here = Path(__file__).resolve().parent
-    for cand in (game_dir / "music-mode.sh",
-                 here / "music-mode.sh",
+    # 优先用随程序发布的版本（游戏目录里可能是旧拷贝）
+    for cand in (here / "music-mode.sh",
                  here / "tools" / "music-mode.sh",
-                 Path("/usr/share/roadrush-launcher/tools/music-mode.sh")):
+                 Path("/usr/share/roadrush-launcher/tools/music-mode.sh"),
+                 game_dir / "music-mode.sh"):
         if cand.is_file():
             return cand
     return game_dir / "music-mode.sh"
@@ -252,6 +282,12 @@ def get_music_status(game_dir: Path) -> dict:
 
 
 def apply_music_mode(game_dir: Path, mode: str, log=print) -> bool:
+    if mode == "replacement":
+        files = replacement_audio_files(game_dir)
+        if not files:
+            log(f"!! {game_dir / REPLACEMENT_DIR} 里还没有音频文件")
+            log("   把 mp3/flac/ogg/wav 放进去再来（命名规则见该目录下的 README.txt）")
+            return False
     if mode == "classic":
         missing = classic_sources_missing()
         if missing:
