@@ -10,7 +10,7 @@
   2) Replacement/map.txt 手动映射:  我的音乐.mp3 = SG_KICKS
   3) 关卡关键词自动映射:       城市街道→MM_DINO  城镇街道→P_PANSY
                                内华达→SG_RUSTY  山丘→P_BRIDGE  沿海→P_JESSIE
-  4) 其它文件按顺序填到剩余槽位
+  4) 其余槽位（HB_TRIP 菜单锁定曲除外）用上面的曲目循环填满
 """
 from __future__ import annotations
 import argparse
@@ -43,7 +43,7 @@ README = """Replacement/ 说明
   2) 用 map.txt 手动指定：每行  "文件名 = 槽位名"，例如
          我的BGM.mp3 = SG_KICKS
   3) 用关卡名：文件名里包含 城市街道/城镇街道/内华达/山丘/沿海 会自动对应到槽位
-  4) 都不匹配的文件会按顺序填到还没被占用的槽位
+  4) 其余槽位（HB_TRIP 菜单锁定曲除外）会用已映射的曲目循环填满
 
 可用槽位（比赛内是随机播放，改几个都行）：
   HB_PASS  MM_DINO  P_BRIDGE  P_JESSIE  P_PANSY  SD_DUEL  SD_TRAIN
@@ -101,14 +101,13 @@ def resolve(d: Path) -> list[tuple[Path, str]]:
             if any(k in low for k in keys):
                 out.append((p, slot)); used.add(slot); break
 
-    free = [s for s in SLOTS + [MENU_SLOT] if s not in used]
-    for p in files:                                  # 4) 剩余顺序填充
-        if any(p == q for q, _ in out):
-            continue
-        if not free:
-            break
-        slot = free.pop(0)
-        out.append((p, slot)); used.add(slot)
+    # 4) 其余槽位（HB_TRIP 除外）用已映射的曲目循环填满，
+    #    这样"除了主界面音乐全换" —— 比赛内随机播放不会漏回原版/经典曲
+    pool = [p for p, _ in out] or files
+    if pool:
+        free = [s for s in SLOTS if s not in used]  # 不含 HB_TRIP
+        for i, slot in enumerate(free):
+            out.append((pool[i % len(pool)], slot)); used.add(slot)
     return out
 
 

@@ -60,7 +60,7 @@ GAME_DIR=/path/to/game tools/music-mode.sh replacement
 # 或只预览映射：python3 tools/replacement_install.py --game /path/to/game --list
 ```
 映射优先级：`map.txt` 手动 → 文件名等于槽位名 → 关卡关键词（城市街道/城镇街道/内华达/山丘/沿海）
-→ 剩余文件顺序填充。`HB_TRIP` 默认保留原版（前端锁定曲）。
+→ 其余槽位用已映射的曲目**循环填满**（"除了主界面音乐全换"）。`HB_TRIP`（前端锁定曲）保留原版。
 
 转换统一走 `ffmpeg -ac 2 -ar 22050 -c:a pcm_u8`（`BITS=16` 可试 16-bit），
 原文件自动备份到 `AUDIO/MUSIC._orig/`，`music-mode.sh original` 可整体还原。

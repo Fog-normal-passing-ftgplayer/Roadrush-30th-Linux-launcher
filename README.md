@@ -87,7 +87,7 @@ GAME_DIR=/path/to/game tools/music-mode.sh replacement
 - 文件名就是槽位名：`SG_KICKS.mp3`、`T_AUTO.flac`
 - `Replacement/map.txt` 手动映射：`我的BGM.mp3 = SG_KICKS`
 - 关卡关键词自动映射：`城市街道→MM_DINO`、`城镇街道→P_PANSY`、`内华达→SG_RUSTY`、`山丘→P_BRIDGE`、`沿海→P_JESSIE`
-- 其它文件按顺序填到剩余槽位；`HB_TRIP`（前端锁定曲）默认不动
+- 其余槽位（`HB_TRIP` 菜单锁定曲除外）会用已映射的曲目**循环填满**，即"除了主界面音乐全换"
 
 ### 更省事：单个音频换单个槽位
 ```bash
