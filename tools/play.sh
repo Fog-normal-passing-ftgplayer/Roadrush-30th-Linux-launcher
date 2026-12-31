@@ -3,7 +3,7 @@
 #   GAME_DIR=/path/to/game ./play.sh
 #   PROTON=/path/to/proton ./play.sh        # 指定 runner
 #   RR_VIRTUAL_DESKTOP=0 ./play.sh          # 关掉虚拟桌面
-#   RR_GAMESCOPE=1 ./play.sh                # 用 gamescope 全屏（Wayland / Hyprland 推荐）
+#   RR_HYPR_BIG=1 ./play.sh                 # Hyprland：虚拟桌面跟随显示器分辨率并自动全屏
 #   RR_MIDI=0 ./play.sh                     # 不启 MIDI 软音源
 set -u
 GAMEDIR="${GAME_DIR:-$(pwd)}"
@@ -28,19 +28,33 @@ export WINEDLLOVERRIDES="${_OVR}${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
 unset XMODIFIERS XIM XIM_PROGRAM XIM_ARGS 2>/dev/null || true
 export GTK_IM_MODULE=none QT_IM_MODULE=none SDL_IM_MODULE=none
 
-# 可选：gamescope 全屏包装（虚拟桌面只是一个普通窗口，Wayland 下不会自己全屏）
+WINPATH="Z:${GAMEDIR//\//\\}"; case "$WINPATH" in *\\) ;; *) WINPATH="$WINPATH\\";; esac
+KEY='HKLM\Software\Wow6432Node\Electronic Arts\RoadRash 95'
+
+# 虚拟桌面分辨率：默认 1920x1080；RR_HYPR_BIG=1 时跟随 Hyprland 当前显示器，
+# 并在这个 Wine 虚拟桌面窗口出现后自动用 Hyprland 把它全屏。
+VD="${RR_VIRTUAL_DESKTOP:-1920x1080}"; case "$VD" in 0|off|no|"") VD="";; esac
+HYPR_WATCH=0; HYPR_SKIP=""
+case "${RR_HYPR_BIG:-0}" in 0|off|no|"") ;; *)
+  if command -v hyprctl >/dev/null 2>&1; then
+    CORE="$(cd "$(dirname "$0")/.." && pwd)/core.py"
+    HR="$(python3 "$CORE" --hypr-size 2>/dev/null || true)"
+    [ -n "$HR" ] && VD="$HR"
+    [ -z "$VD" ] && VD="1920x1080"
+    HYPR_SKIP="$(python3 "$CORE" --hypr-clients 2>/dev/null || true)"
+    HYPR_WATCH=1
+  else
+    echo "!! RR_HYPR_BIG=1 但没找到 hyprctl，按普通虚拟桌面启动" >&2
+  fi ;;
+esac
+
 launch_game() {
-  if [ "${RR_GAMESCOPE:-0}" != "0" ]; then
-    if command -v gamescope >/dev/null 2>&1; then
-      exec gamescope -W 1920 -H 1080 -r 60 -f -- "$@"
-    fi
-    echo "!! RR_GAMESCOPE=1 但没找到 gamescope，回退普通启动" >&2
+  if [ "$HYPR_WATCH" = "1" ]; then
+    CORE="$(cd "$(dirname "$0")/.." && pwd)/core.py"
+    setsid python3 "$CORE" --hypr-watch-fullscreen "$HYPR_SKIP" >/dev/null 2>&1 &
   fi
   exec "$@"
 }
-
-WINPATH="Z:${GAMEDIR//\//\\}"; case "$WINPATH" in *\\) ;; *) WINPATH="$WINPATH\\";; esac
-KEY='HKLM\Software\Wow6432Node\Electronic Arts\RoadRash 95'
 
 if [ -n "$PROTON" ] && [ -x "$PROTON" ]; then
   export STEAM_COMPAT_DATA_PATH="${STEAM_COMPAT_DATA_PATH:-$HOME/.local/share/road-rash-30th}"
@@ -52,7 +66,6 @@ if [ -n "$PROTON" ] && [ -x "$PROTON" ]; then
   reg_add "$KEY" path "$WINPATH"; reg_add "$KEY" language English
   [ "${RR_MIDI:-1}" != "0" ] && bash "$(dirname "$0")/start-midi-synth.sh" >/dev/null 2>&1 || true
   cd "$GAMEDIR" || exit 1
-  VD="${RR_VIRTUAL_DESKTOP:-1920x1080}"; case "$VD" in 0|off|no|"") VD="";; esac
   if [ -n "$VD" ]; then launch_game "$PROTON" run explorer "/desktop=RoadRash,${VD}" "${WINPATH}RoadRash95.exe"
   else launch_game "$PROTON" run RoadRash95.exe; fi
 else
@@ -60,7 +73,6 @@ else
   wine reg add "$KEY" /v path /t REG_SZ /d "$WINPATH" /f >/dev/null 2>&1
   wine reg add "$KEY" /v language /t REG_SZ /d English /f >/dev/null 2>&1
   cd "$GAMEDIR" || exit 1
-  VD="${RR_VIRTUAL_DESKTOP:-1920x1080}"; case "$VD" in 0|off|no|"") VD="";; esac
   if [ -n "$VD" ]; then launch_game wine explorer "/desktop=RoadRash,${VD}" RoadRash95.exe
   else launch_game wine RoadRash95.exe; fi
 fi

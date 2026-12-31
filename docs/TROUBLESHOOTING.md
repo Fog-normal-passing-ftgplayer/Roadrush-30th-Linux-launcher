@@ -70,33 +70,39 @@ HUD 平移、倒计时修正）。它只在 `WINEDLLOVERRIDES` 含 `ddraw=n,b`�
 - 注意：GE-Proton 的 `PROTON_USE_D7VK=1` 会把 `syswow64/ddraw.dll` 换成 d7vk 版并强制
   `ddraw=n,b`，与本代理的 `load_real()` 链路不同，如叠加异常请关闭 d7vk。
 
-## 6. Wayland / Hyprland 下没法全屏（窗口带边框、顶栏还在）
+## 6. Hyprland 下没法全屏（窗口带边框、顶栏还在）
 
 **原因**：虚拟桌面模式用 `explorer /desktop=RoadRash,1920x1080` 把游戏包在一个 Wine 桌面窗口里。
 游戏的 DirectDraw 全屏只在这个虚拟桌面内部生效；对 Hyprland 来说外层只是一个普通 XWayland 窗口，
-它从不申请全屏，所以永远带着圆角边框和顶栏。
+它从不申请全屏，所以总是带着圆角边框和顶栏。
 
-**修复**：勾选启动器「运行选项 → gamescope 全屏」（或命令行 `RR_GAMESCOPE=1 tools/play.sh`）。
-启动器会把原命令包一层：
+> 注：也考虑过用 `gamescope` 包一层，但实测 gamescope 与虚拟桌面同时开启时窗口根本起不来，
+> 而关掉虚拟桌面游戏又不能正常运行，所以改成直接适配 Hyprland。
 
-```bash
-gamescope -W 1920 -H 1080 -r 60 -f -- <原来的 wine/proton 命令>
-```
+**修复**：勾选启动器「运行选项 → Hyprland 大窗口全屏」（或命令行 `RR_HYPR_BIG=1 tools/play.sh`）。
+开启后启动器会：
 
-- `-W 1920 -H 1080`：gamescope 输出分辨率，和虚拟桌面一致（1:1，像素不糊）
-- `-r 60`：内部刷新率
-- `-f`：全屏显示 gamescope 输出窗口（Hyprland 下会真正隐藏边框与顶栏）
-- 没装 `gamescope` 时自动回退普通启动；`pacman -S gamescope` 即可
-- 想省性能 / 复古像素感，可把内部改低再放大：`gamescope -W 1920 -H 1080 -w 1280 -h 720 -F nearest -r 60 -f -- ...`
-- 虚拟桌面模式仍然建议保持开启：它解决的是片头影片独立窗口导致的遮挡 / 卡住问题，和 gamescope 是两层事
+1. 用 `hyprctl monitors -j` 读取当前聚焦显示器的**逻辑分辨率**（如 `1920x1080`，按 `scale` 换算），
+   不用写死的 `1920x1080`，换 2K / 4K 屏或改缩放后虚拟桌面尺寸仍与屏幕 1:1；
+2. 照这个分辨率创建虚拟桌面：`explorer /desktop=RoadRash,<宽x高>`；
+3. 启动后由一个脱离会话的后台进程轮询 `hyprctl clients -j`，等新的 Wine 虚拟桌面窗口出现
+   （`steam_proton` / `explorer.exe` / `wine`，或标题含 `RoadRash` / `Wine 桌面`），
+   再用 Hyprland 的 Lua dispatcher 把它设为全屏：
+   `hl.dispatch(hl.dsp.window.fullscreen({ mode = 'fullscreen', window = 'address:0x...' }))`。
 
-**不安装 gamescope 的替代方案**：给 Hyprland 加窗口规则，直接强制 Wine 虚拟桌面窗口全屏
-（先跑游戏，`hyprctl clients` 看 class/title，一般是 `explorer.exe` / `RoadRash`）：
+- 这个选项依赖虚拟桌面：勾选时会自动把「虚拟桌面模式」锁定为开启，启动逻辑也会强制带上虚拟桌面
+- 只在 Hyprland 会话中可用（检测不到 `hyprctl` 时复选框置灰）；旧版 Hyprland 会自动回退到
+  `hyprctl dispatch fullscreenstate 2 2 address:0x...`
+- 退出游戏后由 Hyprland 接管窗口关闭；如果游戏中途切出去，窗口是全屏状态而不是无边框窗口
+- 如果没全屏，先看 `hyprctl clients -j` 里该窗口的 `fullscreen` 是否为 `2`，并确认 `hyprctl monitors -j` 能正常输出
+
+**不用启动器时的手动替代**：给 Hyprland 加一条窗口规则，直接强制 Wine 虚拟桌面窗口全屏
+（先跑游戏，`hyprctl clients` 看 class/title，一般是 `steam_proton` / `RoadRash - Wine 桌面`）：
 
 ```lua
 -- ~/.config/hypr/hyprland/rules.lua
 hl.window_rule({
-    match = { class = "explorer\\.exe", title = "RoadRash" },
+    match = { class = "steam_proton", title = "RoadRash - Wine 桌面" },
     fullscreen = true,
     no_blur = true,
     no_shadow = true,

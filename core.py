@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
@@ -180,7 +181,7 @@ class Config:
     runner_type: str = ""          # "proton" | "wine"
     runner_path: str = ""          # proton 可执行文件 / wine 可执行文件
     virtual_desktop: bool = True  # 虚拟桌面（解决 Alt+Tab 才恢复/黑屏）
-    gamescope: bool = False       # 用 gamescope 包装启动（Wayland / Hyprland 下真正全屏）
+    hypr_fullscreen: bool = False # Hyprland 大窗口：虚拟桌面跟随当前显示器分辨率，启动后自动全屏
     midi_synth: bool = True       # 起 fluidsynth + ALSA 桥（Game music 用）
     music_mode: str = "classic"   # "classic" | "original"
     cars: bool = True             # 车辆（DATA/CARS 是否启用）
@@ -715,23 +716,104 @@ def _merge_dll_overrides(env: dict, entries: list[str]) -> None:
     env["WINEDLLOVERRIDES"] = ";".join([e.lower() for e in entries] + kept)
 
 
-def gamescope_available() -> bool:
-    return shutil.which("gamescope") is not None
+# ---------------------------------------------------- Hyprland 大窗口全屏 ----
+def _hyprctl(*args: str, timeout: float = 3.0) -> str:
+    """调用 hyprctl，成功时返回 stdout，否则返回空串。"""
+    if not shutil.which("hyprctl"):
+        return ""
+    try:
+        r = subprocess.run(["hyprctl", *args], capture_output=True, text=True, timeout=timeout)
+        return r.stdout if r.returncode == 0 else ""
+    except Exception:                            # noqa: BLE001
+        return ""
 
 
-def wrap_gamescope(cmd: list[str], log=print) -> list[str]:
-    """用 gamescope 包住启动命令。
+def hyprland_available() -> bool:
+    """当前会话是否在 Hyprland 下且 hyprctl 可用。"""
+    if not shutil.which("hyprctl"):
+        return False
+    return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) or bool(_hyprctl("monitors", "-j"))
 
-    Wine 虚拟桌面只是一个普通窗口，在 Wayland / Hyprland 下不会自己申请全屏；
-    gamescope 作为嵌套 Wayland 合成器运行，-f 让它的输出窗口全屏，内部保持 1080p。
-    未安装 gamescope 时原样返回，不阻断启动。
-    """
-    gs = shutil.which("gamescope")
-    if not gs:
-        log("!! 已启用 gamescope 全屏，但系统未找到 gamescope，回退普通启动")
-        return cmd
-    log(">> gamescope 全屏：1920x1080@60（-f）")
-    return [gs, "-W", "1920", "-H", "1080", "-r", "60", "-f", "--"] + cmd
+
+def hypr_monitor_size() -> str | None:
+    """当前聚焦显示器的逻辑分辨率（“宽x高”，如 1920x1080）；拿不到返回 None。"""
+    try:
+        mons = json.loads(_hyprctl("monitors", "-j") or "[]")
+    except Exception:                            # noqa: BLE001
+        return None
+    if not isinstance(mons, list) or not mons:
+        return None
+    mon = next((m for m in mons if m.get("focused")), mons[0])
+    try:
+        scale = float(mon.get("scale") or 1) or 1.0
+        w = int(round(float(mon["width"]) / scale))
+        h = int(round(float(mon["height"]) / scale))
+        return f"{w}x{h}" if w > 0 and h > 0 else None
+    except Exception:                            # noqa: BLE001
+        return None
+
+
+def hypr_clients() -> list[dict]:
+    try:
+        data = json.loads(_hyprctl("clients", "-j") or "[]")
+        return data if isinstance(data, list) else []
+    except Exception:                            # noqa: BLE001
+        return []
+
+
+def _is_vd_window(c: dict) -> bool:
+    """是否是 Wine 虚拟桌面窗口（class 随 runner 可能是 steam_proton / explorer.exe / wine）。"""
+    cls = (c.get("class") or "").lower()
+    title = (c.get("title") or "").lower()
+    if cls in ("steam_proton", "explorer.exe", "wine", "wine64"):
+        return True
+    return any(k in title for k in ("roadrash", "road rush", "wine 桌面", "wine desktop"))
+
+
+def _hypr_set_fullscreen(addr: str) -> bool:
+    """把指定窗口设为全屏，并确认 Hyprland 里 fullscreen 状态确实变成非 0。"""
+    lua = ("hl.dispatch(hl.dsp.window.fullscreen({ mode = 'fullscreen', "
+           f"window = 'address:{addr}' }}))")
+    attempts = [
+        ["eval", lua],                                        # Hyprland 0.5x（Lua 配置）
+        ["dispatch", "fullscreenstate", "2", "2", "address:" + addr],   # 旧版回退
+        ["dispatch", "fullscreenstate", "2", "2,address:" + addr],
+    ]
+    for args in attempts:
+        _hyprctl(*args)
+        for _ in range(4):
+            time.sleep(0.15)
+            cur = next((c for c in hypr_clients() if c.get("address") == addr), None)
+            if cur is None:
+                return False
+            if (cur.get("fullscreen") or 0) > 0:
+                return True
+    return False
+
+
+def hypr_watch_fullscreen(before: set[str], timeout: float = 45.0) -> bool:
+    """等 Wine 虚拟桌面窗口出现，然后把它设为全屏（由后台子进程调用）。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for c in hypr_clients():
+            addr = c.get("address") or ""
+            if not addr or addr in before or not _is_vd_window(c):
+                continue
+            return _hypr_set_fullscreen(addr)
+        time.sleep(0.25)
+    return False
+
+
+def start_hypr_fullscreen_watch(before: set[str], log=print) -> None:
+    """起一个脱离会话的后台进程，避免 GUI 退出 / 主进程结束影响全屏操作。"""
+    try:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--hypr-watch-fullscreen",
+             ",".join(sorted(before))],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+            start_new_session=True)
+    except Exception as e:                       # noqa: BLE001
+        log(f"!! Hyprland 自动全屏未启动: {e}")
 
 
 def launch(cfg: Config, log=print) -> subprocess.Popen | None:
@@ -762,6 +844,15 @@ def launch(cfg: Config, log=print) -> subprocess.Popen | None:
 
     ensure_registry(cfg, log)
 
+    # Hyprland 大窗口全屏：虚拟桌面尺寸跟随当前显示器，启动后自动把虚拟桌面窗口设为全屏
+    use_vd = cfg.virtual_desktop or cfg.hypr_fullscreen
+    vd_res = "1920x1080"
+    hypr_before: set[str] = set()
+    if cfg.hypr_fullscreen:
+        vd_res = hypr_monitor_size() or vd_res
+        hypr_before = {c.get("address", "") for c in hypr_clients() if c.get("address")}
+        log(f">> Hyprland 大窗口全屏：虚拟桌面 {vd_res}，窗口出现后自动全屏")
+
     if cfg.runner_type == "proton":
         proton = cfg.runner_path
         env["STEAM_COMPAT_DATA_PATH"] = str(Path(os.environ.get("STEAM_COMPAT_DATA_PATH", DEFAULT_PROTON_PREFIX)))
@@ -769,30 +860,30 @@ def launch(cfg: Config, log=print) -> subprocess.Popen | None:
         Path(env["STEAM_COMPAT_DATA_PATH"]).mkdir(parents=True, exist_ok=True)
         if cfg.midi_synth:
             start_midi_synth(log)
-        if cfg.virtual_desktop:
+        if use_vd:
             win_exe = "Z:" + str(game_dir).replace("/", "\\") + "\\" + GAME_EXE
-            cmd = [proton, "run", "explorer", "/desktop=RoadRash,1920x1080", win_exe]
+            cmd = [proton, "run", "explorer", f"/desktop=RoadRash,{vd_res}", win_exe]
         else:
             cmd = [proton, "run", GAME_EXE]
     else:
         wine = cfg.runner_path or "wine"
         env.setdefault("WINEPREFIX", str(Path.home() / ".wine"))
-        if cfg.virtual_desktop:
-            cmd = [wine, "explorer", "/desktop=RoadRash,1920x1080", GAME_EXE]
+        if use_vd:
+            cmd = [wine, "explorer", f"/desktop=RoadRash,{vd_res}", GAME_EXE]
         else:
             cmd = [wine, GAME_EXE]
 
-    if cfg.gamescope:
-        cmd = wrap_gamescope(cmd, log)
-
     log(">> " + " ".join(cmd))
     try:
-        return subprocess.Popen(cmd, cwd=str(game_dir), env=env,
+        proc = subprocess.Popen(cmd, cwd=str(game_dir), env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, bufsize=1, start_new_session=True)
     except Exception as e:                       # noqa: BLE001
         log(f"!! 启动失败: {e}")
         return None
+    if cfg.hypr_fullscreen:
+        start_hypr_fullscreen_watch(hypr_before, log)
+    return proc
 
 
 def start_midi_synth(log=print) -> None:
@@ -821,6 +912,20 @@ def stop_game() -> None:
 
 # -------------------------------------------------------------- CLI ----
 def _cli() -> int:
+    if "--hypr-size" in sys.argv:
+        size = hypr_monitor_size()
+        if size:
+            print(size)
+            return 0
+        return 1
+    if "--hypr-clients" in sys.argv:
+        print(",".join(c.get("address", "") for c in hypr_clients() if c.get("address")))
+        return 0
+    if "--hypr-watch-fullscreen" in sys.argv:
+        i = sys.argv.index("--hypr-watch-fullscreen")
+        raw = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        skip = {x for x in raw.split(",") if x}
+        return 0 if hypr_watch_fullscreen(skip) else 1
     if "--detect" in sys.argv:
         print("== Proton ==")
         for r in detect_proton():

@@ -29,8 +29,9 @@
   - 经典曲源文件缺失时给出明确提示，并高亮「生成经典曲」按钮
   - 界面上有明确声明：**经典乐曲是同原版音轨的重编版，并非 100% 原版**；且游戏本身是**随机播放**，
     所以赛道上也可能随机到主界面音乐（见 `DISCLAIMER.md`）
-- **运行选项**：虚拟桌面模式（治 Alt+Tab/遮挡）、**gamescope 全屏**（Wayland / Hyprland 下真正全屏，
-  需已安装 `gamescope`；未安装时自动回退普通启动）、MIDI 软音源（fluidsynth + ALSA 桥）、
+- **运行选项**：虚拟桌面模式（治 Alt+Tab/遮挡）、**Hyprland 大窗口全屏**（按当前显示器分辨率适配虚拟桌面尺寸，
+  启动后自动把 Wine 虚拟桌面窗口设为全屏；需 Hyprland + `hyprctl`，开启时会自动启用虚拟桌面）、
+  MIDI 软音源（fluidsynth + ALSA 桥）、
   **有车 / 无车**（取消勾选就把 `DATA/CARS` 改名成 `DATA/CARS.disabled`，路上不再有车流；随时可恢复）
 - **强化补丁 v2.0（Linux 适配版）**：把「暴力摩托30周年纪念版 强化补丁 v2.0.0」适配到本机版本
   （含 ws1 宽屏基线），下拉选预设（高清 HD / 增强玩法 / 经典对手名 / 汉化 / 全开 / 关闭），
@@ -56,7 +57,7 @@
 ## 安装
 
 **依赖**：`python-gobject`、`gtk4`；音乐功能需要 `fluidsynth` + `soundfont-fluid`（+ `ffmpeg`）；
-Wayland / Hyprland 全屏可选装 `gamescope`（启动器「运行选项」里勾选后生效）
+Hyprland 大窗口全屏使用 Hyprland 自带的 `hyprctl`（非 Hyprland 会话下该选项会自动禁用）
 
 **方式 1（推荐）：本地编译成系统包**
 ```bash
@@ -79,7 +80,7 @@ python3 gui.py                # 直接跑（或从应用菜单启动）
 # 命令行（不依赖 GUI）
 python3 core.py --detect
 GAME_DIR=/path/to/game tools/play.sh
-GAME_DIR=/path/to/game RR_GAMESCOPE=1 tools/play.sh     # 用 gamescope 全屏
+GAME_DIR=/path/to/game RR_HYPR_BIG=1 tools/play.sh     # Hyprland：按显示器分辨率适配并自动全屏
 GAME_DIR=/path/to/game SRC=~/Music/roadrush-classic tools/music-mode.sh classic
 ```
 配置文件：`~/.config/roadrush-launcher/config.json`
