@@ -180,6 +180,7 @@ class Config:
     runner_type: str = ""          # "proton" | "wine"
     runner_path: str = ""          # proton 可执行文件 / wine 可执行文件
     virtual_desktop: bool = True  # 虚拟桌面（解决 Alt+Tab 才恢复/黑屏）
+    gamescope: bool = False       # 用 gamescope 包装启动（Wayland / Hyprland 下真正全屏）
     midi_synth: bool = True       # 起 fluidsynth + ALSA 桥（Game music 用）
     music_mode: str = "classic"   # "classic" | "original"
     cars: bool = True             # 车辆（DATA/CARS 是否启用）
@@ -714,6 +715,25 @@ def _merge_dll_overrides(env: dict, entries: list[str]) -> None:
     env["WINEDLLOVERRIDES"] = ";".join([e.lower() for e in entries] + kept)
 
 
+def gamescope_available() -> bool:
+    return shutil.which("gamescope") is not None
+
+
+def wrap_gamescope(cmd: list[str], log=print) -> list[str]:
+    """用 gamescope 包住启动命令。
+
+    Wine 虚拟桌面只是一个普通窗口，在 Wayland / Hyprland 下不会自己申请全屏；
+    gamescope 作为嵌套 Wayland 合成器运行，-f 让它的输出窗口全屏，内部保持 1080p。
+    未安装 gamescope 时原样返回，不阻断启动。
+    """
+    gs = shutil.which("gamescope")
+    if not gs:
+        log("!! 已启用 gamescope 全屏，但系统未找到 gamescope，回退普通启动")
+        return cmd
+    log(">> gamescope 全屏：1920x1080@60（-f）")
+    return [gs, "-W", "1920", "-H", "1080", "-r", "60", "-f", "--"] + cmd
+
+
 def launch(cfg: Config, log=print) -> subprocess.Popen | None:
     game_dir = Path(cfg.game_dir)
     if not _looks_like_game(game_dir):
@@ -761,6 +781,9 @@ def launch(cfg: Config, log=print) -> subprocess.Popen | None:
             cmd = [wine, "explorer", "/desktop=RoadRash,1920x1080", GAME_EXE]
         else:
             cmd = [wine, GAME_EXE]
+
+    if cfg.gamescope:
+        cmd = wrap_gamescope(cmd, log)
 
     log(">> " + " ".join(cmd))
     try:

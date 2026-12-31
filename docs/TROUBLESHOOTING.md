@@ -1,4 +1,4 @@
-# 在 Linux / Wine 上跑 Road Rash 30th 的四个坑（以及各自的原因）
+# 在 Linux / Wine 上跑 Road Rash 30th 的几个坑（以及各自的原因）
 
 结论先放：**能用 GE-Proton 就别用系统 wine**，其余按顺序加开关。
 
@@ -69,6 +69,40 @@ HUD 平移、倒计时修正）。它只在 `WINEDLLOVERRIDES` 含 `ddraw=n,b`�
 - 代理会在游戏目录写 `rr_ddraw.log`；出现 `16bpp menu transform active` 一行即表示菜单居中已生效。
 - 注意：GE-Proton 的 `PROTON_USE_D7VK=1` 会把 `syswow64/ddraw.dll` 换成 d7vk 版并强制
   `ddraw=n,b`，与本代理的 `load_real()` 链路不同，如叠加异常请关闭 d7vk。
+
+## 6. Wayland / Hyprland 下没法全屏（窗口带边框、顶栏还在）
+
+**原因**：虚拟桌面模式用 `explorer /desktop=RoadRash,1920x1080` 把游戏包在一个 Wine 桌面窗口里。
+游戏的 DirectDraw 全屏只在这个虚拟桌面内部生效；对 Hyprland 来说外层只是一个普通 XWayland 窗口，
+它从不申请全屏，所以永远带着圆角边框和顶栏。
+
+**修复**：勾选启动器「运行选项 → gamescope 全屏」（或命令行 `RR_GAMESCOPE=1 tools/play.sh`）。
+启动器会把原命令包一层：
+
+```bash
+gamescope -W 1920 -H 1080 -r 60 -f -- <原来的 wine/proton 命令>
+```
+
+- `-W 1920 -H 1080`：gamescope 输出分辨率，和虚拟桌面一致（1:1，像素不糊）
+- `-r 60`：内部刷新率
+- `-f`：全屏显示 gamescope 输出窗口（Hyprland 下会真正隐藏边框与顶栏）
+- 没装 `gamescope` 时自动回退普通启动；`pacman -S gamescope` 即可
+- 想省性能 / 复古像素感，可把内部改低再放大：`gamescope -W 1920 -H 1080 -w 1280 -h 720 -F nearest -r 60 -f -- ...`
+- 虚拟桌面模式仍然建议保持开启：它解决的是片头影片独立窗口导致的遮挡 / 卡住问题，和 gamescope 是两层事
+
+**不安装 gamescope 的替代方案**：给 Hyprland 加窗口规则，直接强制 Wine 虚拟桌面窗口全屏
+（先跑游戏，`hyprctl clients` 看 class/title，一般是 `explorer.exe` / `RoadRash`）：
+
+```lua
+-- ~/.config/hypr/hyprland/rules.lua
+hl.window_rule({
+    match = { class = "explorer\\.exe", title = "RoadRash" },
+    fullscreen = true,
+    no_blur = true,
+    no_shadow = true,
+    idle_inhibit = "always",
+})
+```
 
 ## 附：影片/音乐是"随机池"
 - 比赛内音乐从 12 个槽位（`SG_* T_* P_* SD_* MM_*`）里**随机**挑

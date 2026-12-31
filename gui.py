@@ -158,11 +158,19 @@ class Launcher(Gtk.Application):
         box_opt = self._card("运行选项")
         self.chk_vd = Gtk.CheckButton(label="虚拟桌面模式（解决「卡住要 Alt+Tab 才恢复」/黑屏影片问题）")
         self.chk_vd.set_active(self.cfg.virtual_desktop)
+        gs_ok = core.gamescope_available()
+        self.chk_gs = Gtk.CheckButton(label=(
+            "gamescope 全屏（Wayland / Hyprland 下真正全屏，需已安装 gamescope）" if gs_ok
+            else "gamescope 全屏（未检测到 gamescope，先安装后再用）"))
+        self.chk_gs.set_active(self.cfg.gamescope and gs_ok)
+        if not gs_ok:
+            self.chk_gs.set_sensitive(False)
         self.chk_midi = Gtk.CheckButton(label="启动 MIDI 软音源（fluidsynth + ALSA 桥，给 Game music 用）")
         self.chk_midi.set_active(self.cfg.midi_synth)
         self.chk_cars = Gtk.CheckButton(label="有车（取消则把 DATA/CARS 改名，路上不再有车流）")
         self.chk_cars.connect("toggled", self._on_cars_toggle)
         box_opt.append(self.chk_vd)
+        box_opt.append(self.chk_gs)
         box_opt.append(self.chk_midi)
         box_opt.append(self.chk_cars)
         root.append(box_opt)
@@ -664,6 +672,7 @@ class Launcher(Gtk.Application):
 
     def _on_save(self, _b):
         self.cfg.virtual_desktop = self.chk_vd.get_active()
+        self.cfg.gamescope = self.chk_gs.get_active()
         self.cfg.midi_synth = self.chk_midi.get_active()
         self.cfg.enhancement = self._enh_preset()
         self.cfg.save()
@@ -678,6 +687,7 @@ class Launcher(Gtk.Application):
             self.log("!! 还没选游戏目录")
             return
         self.cfg.virtual_desktop = self.chk_vd.get_active()
+        self.cfg.gamescope = self.chk_gs.get_active()
         self.cfg.midi_synth = self.chk_midi.get_active()
         self.cfg.cars = self.chk_cars.get_active()
         self.cfg.enhancement = self._enh_preset()
