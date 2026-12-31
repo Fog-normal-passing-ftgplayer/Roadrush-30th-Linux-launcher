@@ -31,6 +31,10 @@
     所以赛道上也可能随机到主界面音乐（见 `DISCLAIMER.md`）
 - **运行选项**：虚拟桌面模式（治 Alt+Tab/遮挡）、MIDI 软音源（fluidsynth + ALSA 桥）、
   **有车 / 无车**（取消勾选就把 `DATA/CARS` 改名成 `DATA/CARS.disabled`，路上不再有车流；随时可恢复）
+- **强化补丁 v2.0（Linux 适配版）**：把「暴力摩托30周年纪念版 强化补丁 v2.0.0」适配到本机版本
+  （含 ws1 宽屏基线），下拉选预设（高清 HD / 增强玩法 / 经典对手名 / 汉化 / 全开 / 关闭），
+  或点「高级自定义…」逐项设置与原版修改器一致的 60 个选项（含赛道宽度总开关）；启动前自动同步、一键还原
+  （详见 [docs/ENHANCEMENT.md](docs/ENHANCEMENT.md)）
 - **启动即修**：自动补安装检测注册表、灌 `dxva2=d`、隔离 fcitx、按 runner 决定 Proton/wine
 - 日志面板实时显示
 
@@ -46,6 +50,7 @@
 | `music-mode.sh` | 原版/经典曲 两套配置切换（含备份与还原） |
 | `play.sh` / `start-midi-synth.sh` | 不依赖 GUI 的启动 / 软音源拉起 |
 | `audio-to-rra.sh` | 把**任意现成音频**（mp3/flac/ogg…）转成 `.RRA` 槽位并装入游戏（含备份） |
+| `rrpatch/` | 强化补丁 v2.0 的 Linux 适配引擎（源码 + 内嵌资源 + `rrpatch.sh` CLI） |
 
 ## 安装
 

@@ -19,7 +19,11 @@ find_proton() {
 }
 PROTON="${PROTON:-$(find_proton)}"
 
-export WINEDLLOVERRIDES="dxva2=d${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
+# dxva2=d 规避片头视频崩溃；存在真宽屏 ddraw.dll 代理时必须 ddraw=n,b，
+# 否则 Wine/GE-Proton 用内置 ddraw.dll，代理不加载 -> 菜单不居中
+_OVR="dxva2=d"
+[ -f "$GAMEDIR/ddraw.dll" ] && _OVR="dxva2=d;ddraw=n,b"
+export WINEDLLOVERRIDES="${_OVR}${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
 unset XMODIFIERS XIM XIM_PROGRAM XIM_ARGS 2>/dev/null || true
 export GTK_IM_MODULE=none QT_IM_MODULE=none SDL_IM_MODULE=none
 

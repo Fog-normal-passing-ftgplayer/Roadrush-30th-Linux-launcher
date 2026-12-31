@@ -167,6 +167,26 @@ class Launcher(Gtk.Application):
         box_opt.append(self.chk_cars)
         root.append(box_opt)
 
+        # 强化补丁（v2.0 适配版）
+        box_enh = self._card("强化补丁（v2.0 适配版 · 启动前自动应用）")
+        row_enh = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.dd_enh = Gtk.DropDown.new_from_strings(
+            [core.ENHANCEMENT_LABELS[p] for p in core.ENHANCEMENT_PRESETS])
+        self.dd_enh.set_hexpand(True)
+        self.dd_enh.connect("notify::selected", self._on_enh_selected)
+        b_enh = Gtk.Button(label="立即应用")
+        b_enh.connect("clicked", self._on_apply_enh)
+        b_adv = Gtk.Button(label="高级自定义…")
+        b_adv.connect("clicked", self._on_open_advanced)
+        row_enh.append(self.dd_enh); row_enh.append(b_enh); row_enh.append(b_adv)
+        box_enh.append(row_enh)
+        self.lbl_enh = Gtk.Label(label="")
+        self.lbl_enh.add_css_class("dim")
+        self.lbl_enh.set_xalign(0)
+        self.lbl_enh.set_wrap(True)
+        box_enh.append(self.lbl_enh)
+        root.append(box_enh)
+
         # 按钮
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.btn_launch = Gtk.Button(label="▶  启动游戏")
@@ -218,6 +238,7 @@ class Launcher(Gtk.Application):
             self.lbl_runner_badge.add_css_class("badge-on")
         self._refresh_music()
         self._sync_cars()
+        self._refresh_enh()
         self._rescan_runners(silent=True)
 
     MUSIC_LABELS = {
@@ -327,6 +348,7 @@ class Launcher(Gtk.Application):
         self._refresh_music()
         core.set_cars(p, self.cfg.cars, self.log)
         self._sync_cars()
+        self._refresh_enh()
 
     def _sync_cars(self):
         self._loading = True
@@ -413,9 +435,237 @@ class Launcher(Gtk.Application):
                 self.log(">> 提示：先点上面高亮的「生成经典曲」，~30 秒后再切")
         self._refresh_music()
 
+    # ---------------------------------------------------------- 强化补丁
+    def _enh_preset(self) -> str:
+        idx = self.dd_enh.get_selected()
+        return core.ENHANCEMENT_PRESETS[idx] if 0 <= idx < len(core.ENHANCEMENT_PRESETS) else "off"
+
+    def _refresh_enh(self):
+        if not hasattr(self, "dd_enh"):
+            return
+        self._loading = True
+        idx = core.ENHANCEMENT_PRESETS.index(self.cfg.enhancement) if self.cfg.enhancement in core.ENHANCEMENT_PRESETS else 0
+        self.dd_enh.set_selected(idx)
+        self._loading = False
+        if not core.enhancement_available():
+            self.lbl_enh.set_text("引擎不可用：需要 .NET 运行时（dotnet）")
+        elif self.cfg.game_dir:
+            st = core.enhancement_status(Path(self.cfg.game_dir))
+            on = core.enhancement_enabled(Path(self.cfg.game_dir))
+            self.lbl_enh.set_text(("当前状态：已应用强化补丁" if on else "当前状态：原版 / 未强化")
+                                  + (f"（HD={'开' if st.get('HD') else '关'}，快开={'开' if st.get('QuickStart') else '关'}）" if st else ""))
+        else:
+            self.lbl_enh.set_text("选择预设后点「立即应用」，或启动时自动同步")
+
+    def _on_enh_selected(self, _dd, _pspec):
+        if self._loading:
+            return
+        self.cfg.enhancement = self._enh_preset()
+        self.cfg.save()
+        if self.cfg.enhancement == "custom":
+            GLib.idle_add(self._on_open_advanced, None)
+
+    def _on_apply_enh(self, _b):
+        if not self.cfg.game_dir:
+            self.log("!! 还没选游戏目录")
+            return
+        if self._enh_preset() == "custom":
+            self._on_open_advanced(_b)
+            return
+        self.cfg.enhancement = self._enh_preset()
+        self.cfg.save()
+        core.apply_enhancement(Path(self.cfg.game_dir), self.cfg.enhancement, self.log)
+        self._refresh_enh()
+
+    # ------------------------------------------------ 强化补丁 · 高级自定义
+    def _on_open_advanced(self, _b):
+        if not self.cfg.game_dir:
+            self.log("!! 还没选游戏目录")
+            return
+        if not core.enhancement_available():
+            self.log("!! 强化补丁引擎不可用（需要 .NET 运行时 dotnet）")
+            return
+        self._build_advanced()
+
+    @staticmethod
+    def _adv_label(f: dict) -> str:
+        s = f["label"]
+        if f["kind"] in ("int", "decimal") and f["suffix"] and not f["nullable"]:
+            s += f"（{f['suffix']}）"
+        return s
+
+    def _adv_widget(self, f: dict, value, widgets: dict):
+        kind = f["kind"]
+        if f["nullable"]:
+            chk = Gtk.CheckButton(label=f["label"])
+            chk.set_active(value is not None)
+            spin = Gtk.SpinButton.new_with_range(f["lo"], f["hi"], f["step"])
+            if f["kind"] == "decimal":
+                spin.set_digits(1)
+            spin.set_value(float(value) if value is not None else f["default"])
+            spin.set_sensitive(chk.get_active())
+            chk.connect("toggled", lambda b: spin.set_sensitive(b.get_active()))
+            widgets[f["key"]] = (chk, spin)
+            return (chk, spin)
+        if kind == "bool":
+            w = Gtk.CheckButton()
+            w.set_active(bool(value))
+            widgets[f["key"]] = w
+            return w
+        if kind == "choice":
+            choices = f["choices"] or []
+            w = Gtk.DropDown.new_from_strings([lbl for lbl, _ in choices])
+            vals = [v for _, v in choices]
+            idx = vals.index(value) if value in vals else 0
+            w.set_selected(idx)
+            widgets[f["key"]] = w
+            return w
+        if kind == "str":
+            w = Gtk.Entry()
+            w.set_text(str(value or ""))
+            w.set_hexpand(True)
+            widgets[f["key"]] = w
+            return w
+        # int / decimal
+        w = Gtk.SpinButton.new_with_range(f["lo"], f["hi"], f["step"])
+        if kind == "decimal":
+            w.set_digits(1)
+        try:
+            w.set_value(float(value))
+        except (TypeError, ValueError):
+            w.set_value(float(f["default"]))
+        widgets[f["key"]] = w
+        return w
+
+    def _build_advanced(self):
+        win = Gtk.Window(transient_for=self.win, modal=True, title="强化补丁 · 高级自定义（v2.0 全部选项）")
+        win.set_default_size(1020, 740)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        outer.set_margin_top(12); outer.set_margin_bottom(12)
+        outer.set_margin_start(14); outer.set_margin_end(14)
+        win.set_child(outer)
+
+        hdr = Gtk.Label(label="与原版 v2.0 修改器选项一一对应 · 应用后启动前自动同步 ·「全部还原」回到原版/宽屏")
+        hdr.add_css_class("dim"); hdr.set_xalign(0)
+        outer.append(hdr)
+
+        sw = Gtk.ScrolledWindow()
+        sw.set_vexpand(True)
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        sw.set_child(content)
+        outer.append(sw)
+
+        game = Path(self.cfg.game_dir)
+        st = core.enhancement_status(game)
+        vals = core.status_to_gui(st) if st else core.gui_defaults()
+        if self.cfg.enhancement == "custom" and self.cfg.enhancement_options:
+            vals.update({k: v for k, v in self.cfg.enhancement_options.items()
+                         if k in core.ENHANCEMENT_FIELDS})
+
+        widgets = {}
+        for group in core.ENHANCEMENT_GROUPS:
+            card = self._card(group)
+            grid = Gtk.Grid(column_spacing=12, row_spacing=6)
+            grid.set_margin_start(4); grid.set_margin_end(4)
+            card.append(grid)
+            fields = [f for f in core.ENHANCEMENT_SCHEMA if f["group"] == group]
+            half = (len(fields) + 1) // 2
+            for i, f in enumerate(fields):
+                col = (i // half) * 2
+                row = i % half
+                value = vals.get(f["key"], f["default"])
+                if f["nullable"]:
+                    chk, spin = self._adv_widget(f, value, widgets)
+                    grid.attach(chk, col, row, 1, 1)
+                    grid.attach(spin, col + 1, row, 1, 1)
+                elif f["kind"] == "bool":
+                    w = self._adv_widget(f, value, widgets)
+                    w.set_label(self._adv_label(f))
+                    grid.attach(w, col, row, 2, 1)
+                else:
+                    lbl = Gtk.Label(label=self._adv_label(f)); lbl.set_xalign(0)
+                    w = self._adv_widget(f, value, widgets)
+                    grid.attach(lbl, col, row, 1, 1)
+                    grid.attach(w, col + 1, row, 1, 1)
+            content.append(card)
+
+        # 赛道宽度总开关：关闭时置灰 6 个路宽控件，强调"只有开关开开才生效"
+        _rw_keys = ("RoadWidthLeft", "RoadWidthLeftEnd", "RoadWidthLeftMode",
+                    "RoadWidthRight", "RoadWidthRightEnd", "RoadWidthRightMode")
+        _rw_chk = widgets["EnableRoadWidth"]
+        def _sync_rw_sensitive(*_):
+            for _k in _rw_keys:
+                widgets[_k].set_sensitive(_rw_chk.get_active())
+        _rw_chk.connect("toggled", _sync_rw_sensitive)
+        _sync_rw_sensitive()
+
+        def collect() -> dict:
+            out = {}
+            for f in core.ENHANCEMENT_SCHEMA:
+                k, kind = f["key"], f["kind"]
+                w = widgets[k]
+                if f["nullable"]:
+                    chk, spin = w
+                    out[k] = int(spin.get_value()) if chk.get_active() else None
+                elif kind == "bool":
+                    out[k] = w.get_active()
+                elif kind == "choice":
+                    idx = w.get_selected()
+                    out[k] = f["choices"][idx][1] if 0 <= idx < len(f["choices"]) else f["default"]
+                elif kind == "str":
+                    out[k] = w.get_text().strip() or f["default"]
+                elif kind == "int":
+                    out[k] = int(w.get_value())
+                elif kind == "decimal":
+                    out[k] = round(w.get_value(), 2)
+            return out
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bar.set_halign(Gtk.Align.END)
+        b_apply = Gtk.Button(label="应用选项")
+        b_apply.add_css_class("suggested-action")
+        b_restore = Gtk.Button(label="全部还原")
+        b_cancel = Gtk.Button(label="取消")
+        bar.append(b_cancel); bar.append(b_restore); bar.append(b_apply)
+        outer.append(bar)
+
+        b_cancel.connect("clicked", lambda *_: win.close())
+
+        def on_apply(*_):
+            g = collect()
+            opts = core.gui_to_options(g)
+            self.cfg.enhancement = "custom"
+            self.cfg.enhancement_options = opts
+            self.cfg.save()
+            b_apply.set_sensitive(False)
+            def work():
+                try:
+                    ok = core.apply_enhancement_options(game, opts, self.log)
+                    ui(lambda: self._refresh_enh())
+                    if ok:
+                        ui(win.close)
+                finally:
+                    ui(lambda: b_apply.set_sensitive(True))
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_restore(*_):
+            self.cfg.enhancement = "off"
+            self.cfg.enhancement_options = {}
+            self.cfg.save()
+            core.apply_enhancement(game, "off", self.log)
+            self._refresh_enh()
+            win.close()
+
+        b_apply.connect("clicked", on_apply)
+        b_restore.connect("clicked", on_restore)
+        self._adv_widgets, self._adv_collect = widgets, collect
+        win.present()
+
     def _on_save(self, _b):
         self.cfg.virtual_desktop = self.chk_vd.get_active()
         self.cfg.midi_synth = self.chk_midi.get_active()
+        self.cfg.enhancement = self._enh_preset()
         self.cfg.save()
         self.log(">> 设置已保存")
 
@@ -430,6 +680,7 @@ class Launcher(Gtk.Application):
         self.cfg.virtual_desktop = self.chk_vd.get_active()
         self.cfg.midi_synth = self.chk_midi.get_active()
         self.cfg.cars = self.chk_cars.get_active()
+        self.cfg.enhancement = self._enh_preset()
         self.cfg.save()
         core.set_cars(Path(self.cfg.game_dir), self.cfg.cars, self.log)
         self.log("=== 启动游戏 ===")

@@ -25,6 +25,146 @@ CARS_DIR = "DATA/CARS"             # 车辆资源目录（改名即可禁用，�
 CARS_DISABLED = "DATA/CARS.disabled"
 CLASSIC_TRACKS = ("GRUNGE1", "GRUNGE2", "GRUNGE3", "GRUNGE4", "GRUNGE5")
 
+# v2.0 强化补丁（适配版，见 docs/ENHANCEMENT.md）
+ENHANCEMENT_PRESETS = ("off", "hd", "enhanced", "classic", "zh", "full", "custom")
+ENHANCEMENT_LABELS = {
+    "off": "关闭（保持当前原版/宽屏）",
+    "hd": "高清 HD（窗口自适应宽屏）",
+    "enhanced": "增强玩法（推荐：HD + 快开 + 跳片头 + 无限氮气 + 防僵直 + 防追尾）",
+    "classic": "经典对手名 + HD",
+    "zh": "汉化 + HD",
+    "full": "全开（汉化 + 经典对手名 + 增强玩法）",
+    "custom": "自定义…（打开高级选项面板逐项设置）",
+}
+HERE = Path(__file__).resolve().parent
+RRPATCH_SH = HERE / "tools" / "rrpatch" / "rrpatch.sh"
+RRPATCH_RES = HERE / "tools" / "rrpatch" / "resources"
+
+# --- v2.0 完整自定义选项 schema（键名与 C# Options 属性一一对应）---
+# kind: bool | int | decimal | choice | str
+# choice 的 choices 为 [(显示文本, 值), ...]；nullable=True 表示带勾选开关、未勾选时为 None
+def _f(key, label, kind, group, *, choices=None, lo=None, hi=None, step=1,
+       suffix="", default=None, nullable=False):
+    return dict(key=key, label=label, kind=kind, group=group, choices=choices,
+                lo=lo, hi=hi, step=step, suffix=suffix, default=default,
+                nullable=nullable)
+
+
+_MILEAGE_MODES = [("原版", 0), ("不清零", 1), ("倒数", 2)]
+_WIDTH_MODES = [("按里程", 0), ("按排名比例", 1)]
+_COMBAT_MODES = [("原版战斗动作", 0), ("另类模式 1 · 加强肘击和勾拳", 1),
+                 ("另类模式 2 · 额外调整脚踢", 2)]
+_REAR_PROTECT = [("关闭", 0), ("追尾保护", 1), ("追尾保护（不减速）", 2),
+                 ("全向保护（不减速）", 3)]
+_START_POS = [("左", 0), ("中", 1), ("右", 2)]
+_RECOVERY_PACING = [("原版（随难度）", 0), ("不额外降速（保留100%）", 1),
+                    ("轻度降速（保留75%）", 2), ("中度降速（保留50%）", 3),
+                    ("大幅降速（保留25%）", 4)]
+_PLAYER_WEAPONS = [("空手", 0), ("棍子", 1), ("铁链", 2)]
+
+
+def _bike_choices():
+    """从内嵌 bike-catalogue.txt 读取 [('破旧摩托-125cc 猎犬 小峰', 4), ...]"""
+    out = []
+    f = RRPATCH_RES / "bike-catalogue.txt"
+    if f.is_file():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            parts = line.strip().split("\t")
+            if len(parts) >= 3:
+                out.append((parts[2], int(parts[0])))
+    # 按价格/名称排序展示（原文件已按价格升序）
+    return out
+
+
+def _skin_choices():
+    out = [("原车外观", 0), ("警用摩托", 15)]
+    out += [(f"汽车-赛道款式 {i + 1:02d}", 100 + i) for i in range(15)]
+    return out
+
+
+ENHANCEMENT_GROUPS = (
+    "画面与语言", "玩家与载具", "单人赛", "道路与车流",
+    "玩家保护", "战斗与对手", "战斗与摔车倍率（玩家 / 对手）",
+)
+
+ENHANCEMENT_SCHEMA = [
+    # 画面与语言
+    _f("Chinese", "简体中文汉化", "bool", "画面与语言", default=False),
+    _f("HD", "原生高清与宽屏", "bool", "画面与语言", default=False),
+    _f("ClassicOpponentNames", "经典译名（车手和赛道）", "bool", "画面与语言", default=False),
+    _f("SkipCutscenes", "跳过过场动画", "bool", "画面与语言", default=False),
+
+    # 玩家与载具
+    _f("ForcePlayerName", "指定姓名", "bool", "玩家与载具", default=False),
+    _f("PlayerName", "玩家姓名", "str", "玩家与载具", default="刘沛松"),
+    _f("ForcePlayerWeapon", "指定武器", "bool", "玩家与载具", default=False),
+    _f("PlayerWeaponId", "武器", "choice", "玩家与载具", choices=_PLAYER_WEAPONS, default=1),
+    _f("ForcePlayerBike", "指定摩托", "bool", "玩家与载具", default=False),
+    _f("PlayerBikeId", "摩托车型", "choice", "玩家与载具", choices=_bike_choices(), default=7),
+    _f("PlayerSkinId", "载具皮肤", "choice", "玩家与载具", choices=_skin_choices(), default=0),
+    _f("BikeTheft", "抢骑附近摩托", "bool", "玩家与载具", default=False),
+    _f("PlayerHealthMultiplier", "血量（倍）", "int", "玩家与载具", lo=1, hi=20, suffix="倍", default=1),
+    _f("PlayerDurabilityMultiplier", "车辆耐久（倍）", "int", "玩家与载具", lo=1, hi=20, suffix="倍", default=1),
+    _f("UnlimitedNitro", "无限氮气", "bool", "玩家与载具", default=False),
+
+    # 单人赛
+    _f("Racers", "参赛人数（含玩家）", "int", "单人赛", lo=4, hi=100000, default=15),
+    _f("FrameRate", "帧率上限（FPS）", "int", "单人赛", lo=60, hi=300, suffix="FPS", default=60),
+    _f("PlayerStartPosition", "起步位置", "choice", "单人赛", choices=_START_POS, default=1),
+    _f("LargeRaceOptimization", "大规模比赛优化", "bool", "单人赛", default=False),
+    _f("MileageDisplayMode", "里程显示", "choice", "单人赛", choices=_MILEAGE_MODES, default=0),
+    _f("CustomRaceKilometers", "自定义比赛里程", "int", "单人赛", lo=1, hi=100,
+       suffix="公里", default=10, nullable=True),
+
+    # 道路与车流（赛道宽度由 EnableRoadWidth 总开关门控，关闭时保持原版宽度）
+    _f("EnableRoadWidth", "启用赛道宽度修改", "bool", "道路与车流", default=False),
+    _f("RoadWidthLeft", "起始路宽（黄线左侧）", "decimal", "道路与车流", lo=0, hi=400, step=0.5, suffix="倍", default=8.0),
+    _f("RoadWidthLeftEnd", "路宽变化（黄线左侧）", "decimal", "道路与车流", lo=0, hi=400, step=0.5, suffix="倍", default=2.0),
+    _f("RoadWidthLeftMode", "路宽变化依据（左）", "choice", "道路与车流", choices=_WIDTH_MODES, default=0),
+    _f("RoadWidthRight", "起始路宽（黄线右侧）", "decimal", "道路与车流", lo=0.5, hi=400, step=0.5, suffix="倍", default=8.0),
+    _f("RoadWidthRightEnd", "路宽变化（黄线右侧）", "decimal", "道路与车流", lo=0.5, hi=400, step=0.5, suffix="倍", default=2.0),
+    _f("RoadWidthRightMode", "路宽变化依据（右）", "choice", "道路与车流", choices=_WIDTH_MODES, default=0),
+    _f("TrafficSpeedMultiplierLeft", "汽车速度（黄线左侧）", "decimal", "道路与车流", lo=0.5, hi=10, step=0.1, suffix="倍", default=1.0),
+    _f("TrafficSpeedMultiplierRight", "汽车速度（黄线右侧）", "decimal", "道路与车流", lo=0.5, hi=10, step=0.1, suffix="倍", default=1.0),
+    _f("TrafficMultiplierLeft", "汽车数量（黄线左侧）", "int", "道路与车流", lo=0, hi=100, suffix="倍", default=1),
+    _f("TrafficMultiplierRight", "汽车数量（黄线右侧）", "int", "道路与车流", lo=0, hi=100, suffix="倍", default=1),
+    _f("PoliceMultiplier", "警车（倍）", "int", "道路与车流", lo=0, hi=1000, suffix="倍", default=1),
+    _f("TrafficPursuit", "同向汽车追逐", "bool", "道路与车流", default=False),
+    _f("TrafficPloughThrough", "汽车撞人持续行驶", "bool", "道路与车流", default=False),
+
+    # 玩家保护
+    _f("RearEndProtectionMode", "碰撞保护", "choice", "玩家保护", choices=_REAR_PROTECT, default=0),
+    _f("RecoveryProtection", "捡车保护（仅玩家）", "bool", "玩家保护", default=False),
+    _f("NoArrestWhenDown", "免于抓捕（玩家）", "bool", "玩家保护", default=False),
+    _f("NoStun", "取消被击中后的硬直", "bool", "玩家保护", default=False),
+    _f("WeaponTheftProtection", "武器防抢", "bool", "玩家保护", default=False),
+
+    # 战斗与对手
+    _f("Combat", "战斗规则", "choice", "战斗与对手", choices=_COMBAT_MODES, default=0),
+    _f("OpponentAggression", "对手攻击倾向", "int", "战斗与对手", lo=0, hi=10, default=1),
+    _f("OpponentWandering", "对手偏离路线", "int", "战斗与对手", lo=0, hi=10, default=2),
+    _f("RecoveryPacing", "捡车时对手降速", "choice", "战斗与对手", choices=_RECOVERY_PACING, default=0),
+    _f("AutoAttack", "自动攻击（仅玩家）", "bool", "战斗与对手", default=False),
+    _f("AreaAttack", "范围群攻（仅玩家）", "bool", "战斗与对手", default=False),
+
+    # 战斗与摔车倍率（玩家 / 对手）
+    _f("PlayerAttackMultiplier", "攻击力（玩家）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=20, suffix="倍", default=1),
+    _f("OpponentAttackMultiplier", "攻击力（对手）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=20, suffix="倍", default=1),
+    _f("PlayerWeaponLengthMultiplier", "武器长度（玩家）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=20, suffix="倍", default=1),
+    _f("OpponentWeaponLengthMultiplier", "武器长度（对手）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=20, suffix="倍", default=1),
+    _f("PlayerWeaponWidthMultiplier", "武器横向范围（玩家）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=50, suffix="倍", default=1),
+    _f("OpponentWeaponWidthMultiplier", "武器横向范围（对手）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=50, suffix="倍", default=1),
+    _f("PlayerStrikeLaunchMultiplier", "拳头／武器击飞（玩家）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=30, suffix="倍", default=1),
+    _f("OpponentStrikeLaunchMultiplier", "拳头／武器击飞（对手）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=30, suffix="倍", default=1),
+    _f("PlayerKickLaunchMultiplier", "踢击击飞（玩家）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=30, suffix="倍", default=1),
+    _f("OpponentKickLaunchMultiplier", "踢击击飞（对手）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=30, suffix="倍", default=1),
+    _f("PlayerFlightHeight", "摔车飞行高度（玩家）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=20, suffix="倍", default=1),
+    _f("OpponentFlightHeight", "摔车飞行高度（对手）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=20, suffix="倍", default=1),
+    _f("PlayerFlightDistance", "摔车飞行距离（玩家）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=20, suffix="倍", default=1),
+    _f("OpponentFlightDistance", "摔车飞行距离（对手）", "int", "战斗与摔车倍率（玩家 / 对手）", lo=1, hi=20, suffix="倍", default=1),
+]
+ENHANCEMENT_FIELDS = {f["key"]: f for f in ENHANCEMENT_SCHEMA}
+
 PROTON_GLOBS = [
     "~/.local/share/Steam/compatibilitytools.d/*/proton",
     "~/.steam/steam/compatibilitytools.d/*/proton",
@@ -43,6 +183,8 @@ class Config:
     midi_synth: bool = True       # 起 fluidsynth + ALSA 桥（Game music 用）
     music_mode: str = "classic"   # "classic" | "original"
     cars: bool = True             # 车辆（DATA/CARS 是否启用）
+    enhancement: str = "off"      # 强化补丁预设：见 ENHANCEMENT_PRESETS，或 "custom"
+    enhancement_options: dict = field(default_factory=dict)  # custom 模式的完整 Options
     reg_done: bool = False
 
     @classmethod
@@ -314,6 +456,226 @@ def apply_music_mode(game_dir: Path, mode: str, log=print) -> bool:
         return False
 
 
+# -------------------------------------------------------- 强化补丁（v2.0） ----
+def enhancement_available() -> bool:
+    """适配版补丁引擎是否可用（需要 dotnet 运行时）"""
+    return RRPATCH_SH.is_file() and shutil.which("dotnet") is not None
+
+
+def _rrpatch(*args: str, timeout: int = 180) -> tuple[int, str]:
+    if not enhancement_available():
+        return 127, "!! 找不到 tools/rrpatch/rrpatch.sh 或 dotnet 运行时"
+    try:
+        p = subprocess.run([str(RRPATCH_SH), *args], capture_output=True,
+                           text=True, timeout=timeout)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except Exception as e:                                # noqa: BLE001
+        return 1, str(e)
+
+
+def enhancement_status(game_dir: Path) -> dict:
+    """返回当前生效的强化补丁选项（失败返回 {}）"""
+    rc, out = _rrpatch(str(game_dir), "status")
+    if rc != 0:
+        return {}
+    try:
+        text = out[out.index("{"):]
+        return json.loads(text)
+    except Exception:                                     # noqa: BLE001
+        return {}
+
+
+def enhancement_enabled(game_dir: Path) -> bool:
+    """是否已应用任意强化项"""
+    st = enhancement_status(game_dir)
+    if not st:
+        return False
+    for key, f in ENHANCEMENT_FIELDS.items():
+        if key not in st:
+            continue
+        v, d = st[key], f["default"]
+        if f["kind"] == "bool":
+            if v and not d:
+                return True
+        elif f["kind"] == "choice":
+            if v != (d if not f["nullable"] else None) and v is not None:
+                # 路宽/里程显示等"默认 0"但其它自定义字段也算启用
+                return True
+        elif f["kind"] in ("int", "decimal"):
+            if v is not None and v != d:
+                # 未打补丁时 Racers=0 / FrameRate=0 / RoadWidth*=1 视为"非启用"
+                if key in ("Racers", "FrameRate") and v == 0:
+                    continue
+                if key.startswith("RoadWidth") and v == 1:
+                    continue
+                return True
+        elif f["kind"] == "str" and v and v != d:
+            return True
+    return False
+
+
+# C# new Options() 的精确基线（对应 status 输出的可写字段默认值）
+# EnableRoadWidth 是启动器侧门控开关，不是 C# Options 字段，不进基线
+BASE_OPTIONS = {f["key"]: f["default"] for f in ENHANCEMENT_SCHEMA
+                if f["key"] not in ("CustomRaceKilometers", "PlayerStartPosition", "EnableRoadWidth")}
+BASE_OPTIONS.update({
+    "CustomRaceKilometers": None,
+    "PlayerStartPosition": None,
+    "QuickStart": False,
+    "Racers": 0,
+    "FrameRate": 0,
+    "RoadWidth": 1,
+    "RoadWidthMode": 0,
+    "RoadWidthEnd": 1,
+    "RoadWidthLeft": 1,
+    "RoadWidthRight": 1,
+    "RoadWidthLeftEnd": 1,
+    "RoadWidthRightEnd": 1,
+    "RoadWidthLeftMode": 0,
+    "RoadWidthRightMode": 0,
+    "TrafficMultiplier": 1,
+    "TrafficSpeedMultiplier": 1,
+    "TrafficMultiplierLeft": 1,
+    "TrafficMultiplierRight": 1,
+    "TrafficSpeedMultiplierLeft": 1,
+    "TrafficSpeedMultiplierRight": 1,
+    "WeaponLengthMultiplier": 1,
+})
+
+_PRESET_OVERRIDES = {
+    "hd": {"HD": True},
+    "enhanced": {"HD": True, "QuickStart": True, "SkipCutscenes": True,
+                 "UnlimitedNitro": True, "NoStun": True, "RearEndProtectionMode": 1},
+    "classic": {"HD": True, "ClassicOpponentNames": True},
+    "zh": {"HD": True, "Chinese": True},
+    "full": {"HD": True, "Chinese": True, "ClassicOpponentNames": True,
+             "QuickStart": True, "SkipCutscenes": True, "UnlimitedNitro": True,
+             "NoStun": True, "RearEndProtectionMode": 1},
+}
+
+
+def preset_to_options(preset: str) -> dict:
+    """把预设名展开成完整 Options 字典（基于 C# 默认值）"""
+    o = dict(BASE_OPTIONS)
+    o.update(_PRESET_OVERRIDES.get(preset, {}))
+    return o
+
+
+def gui_defaults() -> dict:
+    """高级面板首次打开的显示值（与 v2.0 官方 GUI 一致）"""
+    return {f["key"]: f["default"] for f in ENHANCEMENT_SCHEMA}
+
+
+def status_to_gui(st: dict) -> dict:
+    """把 status 的 Options 回填成高级面板可编辑值（复刻官方 GUI 的载入逻辑）"""
+    g = gui_defaults()
+    if not st:
+        return g
+    for key in g:
+        if key in st and st[key] is not None:
+            g[key] = st[key]
+    g["Racers"] = 15 if not st.get("Racers") else st["Racers"]
+    g["FrameRate"] = 60 if not st.get("FrameRate") else st["FrameRate"]
+    if st.get("PlayerStartPosition") is None:
+        g["PlayerStartPosition"] = 1
+    if not st.get("HasLeftWidthEnd"):
+        g["RoadWidthLeft"], g["RoadWidthLeftEnd"] = 8.0, 2.0
+    if not st.get("HasRightWidthEnd"):
+        g["RoadWidthRight"], g["RoadWidthRightEnd"] = 8.0, 2.0
+    # 赛道宽度开关状态由 status 里路宽是否非基线推断（开关本身不存入 exe）
+    rw_keys = ("RoadWidthLeft", "RoadWidthRight", "RoadWidthLeftEnd", "RoadWidthRightEnd")
+    g["EnableRoadWidth"] = any(st.get(k) not in (None, 1, 1.0) for k in rw_keys)
+    g["CustomRaceKilometers"] = st.get("CustomRaceKilometers")  # None=未勾选，数值框仍显示默认 10
+    return g
+
+
+def gui_to_options(g: dict) -> dict:
+    """把高级面板的值转成要提交给 rrpatch 的完整 Options 字典"""
+    o = dict(BASE_OPTIONS)
+    for key in ENHANCEMENT_FIELDS:
+        if key in g:
+            o[key] = g[key]
+    o.pop("EnableRoadWidth", None)  # 启动器侧门控，不是 C# Options 字段
+    o["CustomRaceKilometers"] = g.get("CustomRaceKilometers")  # None 表示未勾选
+    o["QuickStart"] = True  # 与官方 GUI「应用选项」一致
+    # 赛道宽度仅在开关打开时生效；关闭时强制回基线（1 倍 / 模式 0），引擎不改路宽
+    if g.get("EnableRoadWidth", False):
+        o["RoadWidthLeft"] = g.get("RoadWidthLeft", 8.0)
+        o["RoadWidthRight"] = g.get("RoadWidthRight", 8.0)
+        o["RoadWidthLeftEnd"] = g.get("RoadWidthLeftEnd", 2.0)
+        o["RoadWidthRightEnd"] = g.get("RoadWidthRightEnd", 2.0)
+        o["RoadWidthLeftMode"] = g.get("RoadWidthLeftMode", 0)
+        o["RoadWidthRightMode"] = g.get("RoadWidthRightMode", 0)
+    else:
+        o["RoadWidthLeft"] = 1
+        o["RoadWidthRight"] = 1
+        o["RoadWidthLeftEnd"] = 1
+        o["RoadWidthRightEnd"] = 1
+        o["RoadWidthLeftMode"] = 0
+        o["RoadWidthRightMode"] = 0
+    o["TrafficMultiplierLeft"] = g.get("TrafficMultiplierLeft", 1)
+    o["TrafficMultiplierRight"] = g.get("TrafficMultiplierRight", 1)
+    o["TrafficSpeedMultiplierLeft"] = g.get("TrafficSpeedMultiplierLeft", 1.0)
+    o["TrafficSpeedMultiplierRight"] = g.get("TrafficSpeedMultiplierRight", 1.0)
+    return o
+
+
+def apply_enhancement_options(game_dir: Path, options: dict, log=print) -> bool:
+    """应用一份完整 Options 字典（走 --options，支持所有自定义项）"""
+    import tempfile
+    if not enhancement_available():
+        log("!! 强化补丁引擎不可用（需要 .NET / dotnet 运行时）")
+        return False
+    tf = None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
+                                         encoding="utf-8") as fp:
+            json.dump(options, fp, ensure_ascii=False)
+            tf = fp.name
+        rc, out = _rrpatch(str(game_dir), "apply", "--options", tf)
+        for line in out.splitlines():
+            log("  " + line)
+        if rc != 0:
+            log(f"!! 强化补丁失败（退出码 {rc}）")
+            return False
+        log(">> 强化补丁已生效")
+        return True
+    finally:
+        if tf:
+            try:
+                os.unlink(tf)
+            except OSError:
+                pass
+
+
+def apply_enhancement(game_dir: Path, preset: str, log=print) -> bool:
+    """应用/还原 v2.0 强化补丁预设。preset='off' 表示还原到基线。"""
+    if preset not in ENHANCEMENT_PRESETS:
+        log(f"!! 未知强化补丁预设: {preset}")
+        return False
+    if not enhancement_available():
+        log("!! 强化补丁引擎不可用（需要 .NET / dotnet 运行时）")
+        return False
+    if preset == "off":
+        if not enhancement_enabled(game_dir):
+            log(">> 强化补丁：当前已是未强化状态")
+            return True
+        log(">> 强化补丁：还原到基线 …")
+        rc, out = _rrpatch(str(game_dir), "restore")
+        for line in out.splitlines():
+            log("  " + line)
+        if rc != 0:
+            log(f"!! 强化补丁还原失败（退出码 {rc}）")
+            return False
+        log(">> 强化补丁已还原")
+        return True
+    if preset == "custom":
+        log("!! 自定义模式请调用 apply_enhancement_options()")
+        return False
+    log(">> 强化补丁：" + ENHANCEMENT_LABELS[preset] + " …")
+    return apply_enhancement_options(game_dir, preset_to_options(preset), log)
+
+
 # -------------------------------------------------------------- 启动 ----
 def _reg_add(prefix: Path, wine_bin: str | None, key: str, name: str, value: str) -> None:
     """补安装检测用的注册表键（32 位视图 Wow6432Node）"""
@@ -344,14 +706,35 @@ def ensure_registry(cfg: Config, log=print) -> None:
     log(">> 注册表检查完成")
 
 
+def _merge_dll_overrides(env: dict, entries: list[str]) -> None:
+    """把若干 DLL override 合并进 WINEDLLOVERRIDES：同名以 entries 为准，去重，保留其余用户项。"""
+    parts = [p for p in env.get("WINEDLLOVERRIDES", "").split(";") if p]
+    names = {e.split("=", 1)[0].lower() for e in entries}
+    kept = [p for p in parts if p.split("=", 1)[0].lower() not in names]
+    env["WINEDLLOVERRIDES"] = ";".join([e.lower() for e in entries] + kept)
+
+
 def launch(cfg: Config, log=print) -> subprocess.Popen | None:
     game_dir = Path(cfg.game_dir)
     if not _looks_like_game(game_dir):
         log(f"!! {game_dir} 里没有 {GAME_EXE}")
         return None
 
+    # 启动前把强化补丁同步到用户选中的预设/自定义（"off" 则还原，不改动未打补丁的安装）
+    if cfg.enhancement == "custom":
+        opts = cfg.enhancement_options or gui_to_options(status_to_gui(enhancement_status(game_dir)))
+        apply_enhancement_options(game_dir, opts, log)
+    elif cfg.enhancement in ENHANCEMENT_PRESETS:
+        apply_enhancement(game_dir, cfg.enhancement, log)
+
     env = dict(os.environ)
-    env["WINEDLLOVERRIDES"] = "dxva2=d" + (";" + env["WINEDLLOVERRIDES"] if env.get("WINEDLLOVERRIDES") else "")
+    # dxva2=d 规避片头视频崩溃；游戏目录存在真宽屏 ddraw.dll 代理时必须 ddraw=n,b，
+    # 否则 Wine/GE-Proton 会用内置 ddraw.dll，代理不加载 -> 菜单不居中（GE-Proton 尤其明显）。
+    overrides = ["dxva2=d"]
+    if (game_dir / "ddraw.dll").is_file():
+        overrides.append("ddraw=n,b")
+        log(">> 检测到真宽屏 ddraw.dll 代理，已启用 ddraw=n,b（GE-Proton/Wine 菜单居中）")
+    _merge_dll_overrides(env, overrides)
     # 去掉输入法尾巴，避免全屏 DD 游戏丢焦点
     for k in ("XMODIFIERS", "XIM", "XIM_PROGRAM", "XIM_ARGS"):
         env.pop(k, None)

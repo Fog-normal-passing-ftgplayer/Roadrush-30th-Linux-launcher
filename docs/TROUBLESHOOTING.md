@@ -55,6 +55,21 @@ Wine 不模拟 AWE 卡，所以是死路。`Rock music in race` 放的才是 `AU
 说明存在标准 GM MIDI 分支；若让 Wine 的 MIDI 设备可用（或 patch 掉 AWE 检测），
 理论上游戏可以直接播原版 MIDI。trace 显示启动阶段它根本没调 MIDI API，需要进比赛复现。
 
+## 5. 菜单不居中 / 真宽屏代理没生效（GE-Proton 尤甚）
+
+游戏目录里的 `ddraw.dll` 是**自研真宽屏代理**（配合 ws1 的 864×480 基线，负责菜单居中、
+HUD 平移、倒计时修正）。它只在 `WINEDLLOVERRIDES` 含 `ddraw=n,b`（native 优先）时才会被加载：
+
+- 若只设 `dxva2=d`（或 GE-Proton / Steam 把 `ddraw` 设成 `b`），Wine/Proton 会用内置
+  `ddraw.dll`，代理根本不加载 → 菜单停在 640 宽布局、不居中，而比赛画面因 exe 已打 ws1
+  补丁仍是宽屏，于是看起来"只有菜单没居中"。
+- **修复**：启动器 `core.py` 与 `tools/play.sh` 会在检测到游戏目录存在 `ddraw.dll` 时自动
+  追加 `ddraw=n,b`（并覆盖掉环境里已有的 `ddraw=b`），GE-Proton 与系统 wine 行为一致。
+- 手动启动时需自己带上：`WINEDLLOVERRIDES="dxva2=d;ddraw=n,b"`。
+- 代理会在游戏目录写 `rr_ddraw.log`；出现 `16bpp menu transform active` 一行即表示菜单居中已生效。
+- 注意：GE-Proton 的 `PROTON_USE_D7VK=1` 会把 `syswow64/ddraw.dll` 换成 d7vk 版并强制
+  `ddraw=n,b`，与本代理的 `load_real()` 链路不同，如叠加异常请关闭 d7vk。
+
 ## 附：影片/音乐是"随机池"
 - 比赛内音乐从 12 个槽位（`SG_* T_* P_* SD_* MM_*`）里**随机**挑
 - 前端/菜单会锁定 Jukebox 里选中的那首（本项目锁定 `HB_TRIP`，所以菜单永远原版）
